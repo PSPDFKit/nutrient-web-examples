@@ -24,14 +24,18 @@ overrides:
   source-map-js@>=1.0.0 <1.2.2: ^1.2.2
   vite@>=7.0.0 <=7.3.6: ^7.3.7
   minimatch@<11.0.1: ^11.0.1
+  cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
+  minimatch@>=11.0.0 <=11.0.6: ^11.0.7
+  minimatch@>=11.0.3 <=11.0.7: ^11.0.8
+  minimatch@>=7.4.0 <=11.0.7: ^11.0.8
 
 importers:
 
   .:
     dependencies:
       '@nutrient-sdk/viewer':
-        specifier: 1.26.0
-        version: 1.26.0
+        specifier: 1.27.0
+        version: 1.27.0
       vue:
         specifier: ^3.5.32
         version: 3.5.32(typescript@5.9.3)
@@ -468,8 +472,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@nutrient-sdk/viewer@1.26.0':
-    resolution: {integrity: sha512-hni1ZZUejYSPX/1qmdK0iV03/VFIcWcewetpZHodz/LEF3A/14JjW0R+MlQiSnG0g2vj7v1RrKBRjy2QZeZ2kg==}
+  '@nutrient-sdk/viewer@1.27.0':
+    resolution: {integrity: sha512-Yf38Wl1CXAoG5oHmSWe6cwcST+22ljzgByR1N7hs7xEY8njqto4Aond6Zi42kKlZlmR5++UkJFSMUNXPGMEhgA==}
 
   '@polka/url@1.0.0-next.28':
     resolution: {integrity: sha512-8LduaNlMZGwdZ6qWrKlfa+2M4gahzFkprZiAt2TF8uS0qQgBizKXpXURqvTJ4WtmupWxaLqjRb2UCTe72mu+Aw==}
@@ -826,8 +830,8 @@ packages:
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   csstype@3.2.3:
@@ -1802,7 +1806,7 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.19.0
 
-  '@nutrient-sdk/viewer@1.26.0':
+  '@nutrient-sdk/viewer@1.27.0':
     dependencies:
       '@types/react': 18.3.19
 
@@ -2159,7 +2163,7 @@ snapshots:
 
   convert-source-map@2.0.0: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -2437,7 +2441,7 @@ snapshots:
   npm-run-all2@9.0.2:
     dependencies:
       ansi-styles: 6.2.1
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       memorystream: 0.3.1
       picomatch: 4.0.5
       pidtree: 1.0.0

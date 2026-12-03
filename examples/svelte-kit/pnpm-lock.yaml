@@ -24,14 +24,17 @@ overrides:
   vite@>=8.0.0 <=8.1.5: ^8.1.6
   '@sveltejs/kit@<3.0.0': ^3.0.0
   minimatch@<11.0.1: ^11.0.1
+  minimatch@>=11.0.0 <=11.0.6: ^11.0.7
+  minimatch@>=11.0.3 <=11.0.7: ^11.0.8
+  minimatch@>=7.4.0 <=11.0.7: ^11.0.8
 
 importers:
 
   .:
     dependencies:
       '@nutrient-sdk/viewer':
-        specifier: 1.26.0
-        version: 1.26.0
+        specifier: 1.27.0
+        version: 1.27.0
     devDependencies:
       '@sveltejs/adapter-auto':
         specifier: ^7.0.1
@@ -102,8 +105,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@nutrient-sdk/viewer@1.26.0':
-    resolution: {integrity: sha512-hni1ZZUejYSPX/1qmdK0iV03/VFIcWcewetpZHodz/LEF3A/14JjW0R+MlQiSnG0g2vj7v1RrKBRjy2QZeZ2kg==}
+  '@nutrient-sdk/viewer@1.27.0':
+    resolution: {integrity: sha512-Yf38Wl1CXAoG5oHmSWe6cwcST+22ljzgByR1N7hs7xEY8njqto4Aond6Zi42kKlZlmR5++UkJFSMUNXPGMEhgA==}
 
   '@oxc-project/types@0.155.0':
     resolution: {integrity: sha512-SeE8JPwW1xs1tHeNycjUtUBdhorRa8o4jlvjwk49R7/Z291i+4DQa7JJIgOm/TaYQZx+QrPQbVJ/9c8dMIZN8Q==}
@@ -738,7 +741,7 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.19.0
 
-  '@nutrient-sdk/viewer@1.26.0':
+  '@nutrient-sdk/viewer@1.27.0':
     dependencies:
       '@types/react': 18.3.19
 
