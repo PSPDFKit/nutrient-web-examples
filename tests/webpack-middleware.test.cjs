@@ -112,7 +112,7 @@ for (const example of ["gatsbyjs", "react"]) {
   );
 }
 
-async function runMiddlewareChecks(t, example, ordinaryOnly) {
+async function startMiddlewareFixture(t, example) {
   const requireExample = createRequire(
     path.resolve(__dirname, `../examples/${example}/package.json`),
   );
@@ -174,6 +174,11 @@ async function runMiddlewareChecks(t, example, ordinaryOnly) {
     path.join(dir, "secret.txt"),
     "fixture secret",
   );
+  return { dir, handler, port: server.address().port };
+}
+
+async function runMiddlewareChecks(t, example, ordinaryOnly) {
+  const { dir, handler, port } = await startMiddlewareFixture(t, example);
   for (const [name, content] of [
     ["empty.txt", ""],
     ["one.txt", "x"],
@@ -184,7 +189,6 @@ async function runMiddlewareChecks(t, example, ordinaryOnly) {
       content,
     );
   }
-  const port = server.address().port;
   const outputFS = handler.context.outputFileSystem;
   const originalRead = outputFS.createReadStream;
   const originalStat = outputFS.statSync;
@@ -330,68 +334,7 @@ for (const example of ["angular", "elm", "laravel", "typescript", "webpack"]) {
 }
 
 async function runTraversalCheck(t, example) {
-  const requireExample = createRequire(
-    path.resolve(__dirname, `../examples/${example}/package.json`),
-  );
-  const webpack = requireExample("webpack");
-  const middleware = requireExample("webpack-dev-middleware");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "middleware-test-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(
-    path.join(dir, "entry.js"),
-    'console.log("ordinary asset");',
-  );
-  const compiler = webpack({
-    mode: "development",
-    entry: path.join(dir, "entry.js"),
-    output: {
-      path: path.join(dir, "output"),
-      filename: "bundle.js",
-      publicPath: "/assets",
-    },
-  });
-  const handler = middleware(compiler, {
-    publicPath: "/assets",
-    stats: "errors-only",
-  });
-  const server = http.createServer((req, res) =>
-    handler(req, res, () => {
-      res.statusCode = 404;
-      res.end();
-    }),
-  );
-  t.after(async () => {
-    server.closeAllConnections();
-    const results = await Promise.allSettled([
-      closeResource("server", (done) => server.close(done)),
-      closeResource("middleware", (done) => handler.close(done)),
-    ]);
-    const failures = results
-      .filter((result) => result.status === "rejected")
-      .map((result) => result.reason);
-    if (failures.length)
-      throw new AggregateError(failures, "fixture cleanup failed");
-  });
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("webpack compilation timed out")),
-      10000,
-    );
-    handler.waitUntilValid((stats) => {
-      clearTimeout(timer);
-      if (stats.hasErrors()) reject(new Error(stats.toString("errors-only")));
-      else resolve();
-    });
-  });
-  handler.context.outputFileSystem.writeFileSync(
-    path.join(dir, "secret.txt"),
-    "fixture secret",
-  );
-  const port = server.address().port;
+  const { port } = await startMiddlewareFixture(t, example);
   const asset = await request(port, "/assets/bundle.js");
   assert.equal(asset.status, 200);
   assert.match(asset.body, /ordinary asset/);
