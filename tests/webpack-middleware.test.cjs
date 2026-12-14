@@ -112,7 +112,7 @@ for (const example of ["gatsbyjs", "react"]) {
   );
 }
 
-async function runMiddlewareChecks(t, example, ordinaryOnly) {
+async function startMiddlewareFixture(t, example) {
   const requireExample = createRequire(
     path.resolve(__dirname, `../examples/${example}/package.json`),
   );
@@ -174,6 +174,11 @@ async function runMiddlewareChecks(t, example, ordinaryOnly) {
     path.join(dir, "secret.txt"),
     "fixture secret",
   );
+  return { dir, handler, port: server.address().port };
+}
+
+async function runMiddlewareChecks(t, example, ordinaryOnly) {
+  const { dir, handler, port } = await startMiddlewareFixture(t, example);
   for (const [name, content] of [
     ["empty.txt", ""],
     ["one.txt", "x"],
@@ -184,7 +189,6 @@ async function runMiddlewareChecks(t, example, ordinaryOnly) {
       content,
     );
   }
-  const port = server.address().port;
   const outputFS = handler.context.outputFileSystem;
   const originalRead = outputFS.createReadStream;
   const originalStat = outputFS.statSync;
@@ -314,6 +318,26 @@ async function runMiddlewareChecks(t, example, ordinaryOnly) {
   assert.equal(asset.status, 200);
   assert.match(asset.body, /ordinary asset/);
   if (ordinaryOnly) return;
+  const traversal = await request(port, "/assets../secret.txt");
+  assert.equal(traversal.status, 403);
+  assert.doesNotMatch(traversal.body, /fixture secret/);
+}
+
+// These examples resolve webpack-dev-middleware on the 7.x line through
+// webpack-dev-server, so only the traversal fix from 7.4.6 is checked here.
+for (const example of ["angular", "elm", "laravel", "typescript", "webpack"]) {
+  test(
+    `${example} middleware rejects traversal outside webpack output`,
+    { timeout: 20000 },
+    async (t) => runTraversalCheck(t, example),
+  );
+}
+
+async function runTraversalCheck(t, example) {
+  const { port } = await startMiddlewareFixture(t, example);
+  const asset = await request(port, "/assets/bundle.js");
+  assert.equal(asset.status, 200);
+  assert.match(asset.body, /ordinary asset/);
   const traversal = await request(port, "/assets../secret.txt");
   assert.equal(traversal.status, 403);
   assert.doesNotMatch(traversal.body, /fixture secret/);
