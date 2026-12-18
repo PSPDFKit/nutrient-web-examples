@@ -131,7 +131,7 @@ and runs this test against each.
 
 **Excluded from e2e** (no `start:e2e`, non-Node, or requires pnpm): webpack, blazor,
 laravel, salesforce, wasm-benchmark, electron, electron-nodeintegration, asp-net,
-svelte-kit, vue-composition-api.
+vue-composition-api.
 
 ## CI
 

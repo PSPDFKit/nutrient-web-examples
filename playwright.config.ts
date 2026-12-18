@@ -1,9 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const isolated = ["examples/gatsbyjs", "examples/react"].includes(
-  process.env.SERVER_DIR || "",
+const serverDir = process.env.SERVER_DIR;
+const usesConfigurablePort = ["examples/gatsbyjs", "examples/react"].includes(
+  serverDir || "",
 );
-const port = isolated ? process.env.PLAYWRIGHT_PORT || "3000" : "3000";
+const port = usesConfigurablePort
+  ? process.env.PLAYWRIGHT_PORT || "3000"
+  : "3000";
 const baseURL = `http://localhost:${port}`;
 
 export default defineConfig({
@@ -38,15 +41,19 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `cd ${process.env.SERVER_DIR} && npm run start:e2e`,
+    command: `cd ${serverDir} && npm run start:e2e`,
     // The examples are npm projects, but Corepack applies the root pnpm pin to
     // them and rejects npm when its strict npm shim is enabled.
     env: {
       COREPACK_ENABLE_STRICT: "0",
-      ...(isolated ? { PORT: port, BROWSER: "none", CI: "true" } : {}),
+      ...(usesConfigurablePort
+        ? { PORT: port, BROWSER: "none", CI: "true" }
+        : {}),
     },
     url: baseURL,
-    reuseExistingServer: !isolated,
-    timeout: isolated ? 180000 : 60000,
+    // SvelteKit's start:e2e uses a fixed port and must start its own server.
+    reuseExistingServer:
+      !usesConfigurablePort && serverDir !== "examples/svelte-kit",
+    timeout: usesConfigurablePort ? 180000 : 60000,
   },
 });
