@@ -50,6 +50,7 @@ jobs:
         if: steps.check.outputs.should_update == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
+          AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md
         run: ./scripts/update-nutrient-in-examples.sh "$VERSION"
 
       - name: Check every CDN reference was bumped
@@ -136,6 +137,7 @@ jobs:
           CURRENT: ${{ steps.check.outputs.current }}
           BRANCH: ${{ steps.check.outputs.branch }}
           E2E_OUTCOME: ${{ steps.e2e.outcome }}
+          AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BASE: ${{ github.ref_name }}
         run: |
@@ -163,6 +165,18 @@ jobs:
 
           [Workflow run](${RUN_URL})
           BODY
+
+          # An audit override that pnpm skipped leaves the vulnerable version
+          # installed while the new line suggests it was fixed. The bump script
+          # lists those here; say so where the reviewer will see it.
+          if [ -s "$AUDIT_OVERRIDE_REPORT" ]; then
+            {
+              printf '\n## Security fixes that did not apply\n\n'
+              printf '%s\n' "pnpm skips these overrides, so the vulnerable versions are still installed. Raise the version range in each example's \`package.json\` on this branch before merging."
+              printf '\n'
+              cat "$AUDIT_OVERRIDE_REPORT"
+            } >> /tmp/pr-body.md
+          fi
 
           # Nothing retries a draft. The scheduled job treats any pull request
           # for this branch as "handled" whatever its state, so without these

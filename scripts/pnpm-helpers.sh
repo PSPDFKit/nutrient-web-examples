@@ -104,3 +104,73 @@ run_pnpm_install_quietly() {
   # successful output quiet, but print the complete failure before propagating it.
   run_pnpm_command_quietly install "$@"
 }
+
+# Prints the entries under `overrides:` in the current pnpm-workspace.yaml.
+workspace_overrides() {
+  awk '
+    /^overrides:[[:space:]]*$/ { inside = 1; next }
+    inside && /^[^[:space:]#]/ { exit }
+    inside && /^[[:space:]]+[^[:space:]#].*: / { print }
+  ' pnpm-workspace.yaml
+}
+
+# pnpm applies an override such as `vite@>=8.3.0 <8.3.7: ^8.3.7` only when the
+# range a package asks for fits inside the override's range. In the 1.28.0 bump,
+# examples/svelte-kit asked for vite ^8.1.0, so pnpm skipped the override that
+# run_pnpm_audit_fix had just added and kept the vulnerable vite 8.3.5, while
+# the new line made it look fixed. Run this after the install that follows the
+# fix: it audits again and names every override whose advisory is still
+# reported, whether the fix added it now or in an earlier bump. It only
+# reports, so the bump carries on. In CI it also raises a workflow warning, and
+# when AUDIT_OVERRIDE_REPORT names a file it adds a line there for the pull
+# request description.
+report_unapplied_audit_overrides() {
+  local example="${1:-The current directory}"
+  local overrides audit_json messages message
+
+  overrides="$(workspace_overrides)"
+  [ -n "${overrides}" ] || return 0
+
+  # pnpm audit exits nonzero whenever it finds an advisory, so only the parse
+  # below decides whether the audit worked.
+  audit_json="$(pnpm audit --json --ignore-registry-errors 2>/dev/null || true)"
+
+  if ! messages="$(PNPM_AUDIT_JSON="${audit_json}" node -e '
+    const audit = JSON.parse(process.env.PNPM_AUDIT_JSON);
+    if (!audit || typeof audit.advisories !== "object") throw new Error("no advisories");
+    const advisories = Object.values(audit.advisories);
+    const lines = require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean);
+    for (const line of lines) {
+      const entry = line.trim().replace(/["\x27]/g, "");
+      const key = entry.slice(0, entry.lastIndexOf(": "));
+      // A scoped name starts with its own @, so look for the next one.
+      const at = key.indexOf("@", key.startsWith("@") ? 1 : 0);
+      // An override without a range applies to every version, so pnpm never
+      // skips it. Only a range override can silently do nothing.
+      if (at === -1) continue;
+      const name = key.slice(0, at);
+      const range = key.slice(at + 1);
+      for (const advisory of advisories) {
+        if (advisory.module_name !== name || advisory.vulnerable_versions !== range) continue;
+        const versions = [...new Set((advisory.findings || []).map((f) => f.version))].join(", ");
+        console.log(
+          `The audit override "${entry}" does not take effect: ${name} ${versions} is still installed and still has the ${advisory.severity} advisory "${advisory.title}". Raise the version range that pulls ${name} in, usually in package.json.`,
+        );
+      }
+    }
+  ' <<< "${overrides}" 2>/dev/null)"; then
+    echo "Could not audit ${example} again, so its audit overrides are unchecked." >&2
+    return 0
+  fi
+
+  while IFS= read -r message; do
+    [ -n "${message}" ] || continue
+    echo "${example}: ${message}" >&2
+    if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+      echo "::warning file=${example}/pnpm-workspace.yaml::${message}"
+    fi
+    if [ -n "${AUDIT_OVERRIDE_REPORT:-}" ]; then
+      echo "- \`${example}\`: ${message}" >> "${AUDIT_OVERRIDE_REPORT}"
+    fi
+  done <<< "${messages}"
+}

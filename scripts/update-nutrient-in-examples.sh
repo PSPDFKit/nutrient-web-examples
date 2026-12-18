@@ -38,6 +38,8 @@ upgrade_npm_in_example() {
     # fail-fast so the automated bump never continues with only some examples
     # updated; stderr remains visible in the workflow log.
     run_pnpm_install_quietly --no-frozen-lockfile
+
+    report_unapplied_audit_overrides "examples/${directory}"
   elif [ -f "package-lock.json" ]; then
     npm install "@nutrient-sdk/viewer@${VERSION}" --save --save-exact
 

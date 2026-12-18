@@ -227,4 +227,81 @@ if grep -q 'No remaining vulnerabilities found' audit-script-stdout.txt; then
   fail "audit failure printed a contradictory success summary"
 fi
 
+# report_unapplied_audit_overrides checks every range override in the example's
+# pnpm-workspace.yaml against a fresh audit. The update script and workflow must
+# call it and carry its report into the pull request description.
+grep -q 'report_unapplied_audit_overrides "examples/${directory}"' \
+  "${REPO_ROOT}/scripts/update-nutrient-in-examples.sh" || \
+  fail "update-nutrient-in-examples.sh does not check for audit overrides pnpm skipped"
+[[ "$(grep -c 'AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md' \
+  "${REPO_ROOT}/.github/workflows/update-nutrient-sdk.yml")" -eq 2 ]] || \
+  fail "the bump and pull request steps do not share the audit override report"
+grep -q 'cat "$AUDIT_OVERRIDE_REPORT"' "${REPO_ROOT}/.github/workflows/update-nutrient-sdk.yml" || \
+  fail "the pull request description does not include the audit override report"
+
+override_case="${fixture}/override-case"
+mkdir -p "${override_case}"
+cd "$override_case"
+# Other sections nest `name: value` lines too, before and after overrides;
+# only overrides are checked.
+printf '%s\n' 'allowBuilds:' '  vite@>=8.3.0 <8.3.7: true' 'overrides:' \
+  "  '@sveltejs/kit@<=2.70.1': ^2.70.2" '  glob@<=14.0.5: ^14.0.6' \
+  '  vite@>=8.3.0 <8.3.7: ^8.3.7' '  vite: ^8.3.7' 'packageExtensions:' \
+  '  vite@>=8.3.0 <8.3.7: {}' > pnpm-workspace.yaml
+
+audit_with() {
+  printf '{"advisories":{"1":{"module_name":"%s","vulnerable_versions":"%s","severity":"critical","title":"Remote code execution","findings":[{"version":"8.3.5"}]}},"metadata":{}}' "$1" "$2"
+}
+report_file="${fixture}/override-report.md"
+
+# An override pnpm skipped is named in the log, as a CI warning and in the report.
+: > "$report_file"
+PNPM_SUCCESS_OUTPUT="$(audit_with vite '>=8.3.0 <8.3.7')" \
+  AUDIT_OVERRIDE_REPORT="$report_file" GITHUB_ACTIONS=true \
+  report_unapplied_audit_overrides examples/svelte-kit >report-stdout.txt 2>report-stderr.txt || \
+  fail "report_unapplied_audit_overrides failed instead of reporting"
+[[ "$(cat "$PNPM_ARGS_FILE")" == 'audit --json --ignore-registry-errors' ]] || \
+  fail "the re-audit used unexpected arguments"
+grep -q 'examples/svelte-kit: The audit override "vite@>=8.3.0 <8.3.7: ^8.3.7" does not take effect: vite 8.3.5 is still installed' report-stderr.txt || \
+  fail "an override pnpm skipped was not reported in the log"
+[[ "$(wc -l < report-stderr.txt)" -eq 1 ]] || \
+  fail "a non-override entry or an override without a range was reported"
+grep -q '^::warning file=examples/svelte-kit/pnpm-workspace.yaml::' report-stdout.txt || \
+  fail "an override pnpm skipped did not raise a CI warning"
+grep -q '^- `examples/svelte-kit`: The audit override' "$report_file" || \
+  fail "an override pnpm skipped was not added to the pull request report"
+
+# A scoped package name is matched on the whole name.
+: > "$report_file"
+PNPM_SUCCESS_OUTPUT="$(audit_with @sveltejs/kit '<=2.70.1')" \
+  AUDIT_OVERRIDE_REPORT="$report_file" \
+  report_unapplied_audit_overrides example 2>/dev/null
+grep -q '@sveltejs/kit 8.3.5 is still installed' "$report_file" || \
+  fail "a skipped override for a scoped package was not reported"
+
+# An advisory for another package, or for another range of the same package,
+# is not reported.
+for advisory in "minimatch|<=11.0.7" "vite|>=7.0.0 <7.3.8"; do
+  : > "$report_file"
+  PNPM_SUCCESS_OUTPUT="$(audit_with "${advisory%%|*}" "${advisory#*|}")" \
+    AUDIT_OVERRIDE_REPORT="$report_file" \
+    report_unapplied_audit_overrides example 2>report-stderr.txt
+  [ ! -s "$report_file" ] && [ ! -s report-stderr.txt ] || \
+    fail "an override that took effect was reported (${advisory})"
+done
+
+# An audit that cannot run is reported and does not stop the bump.
+PNPM_SUCCESS_OUTPUT='not json' \
+  report_unapplied_audit_overrides example 2>report-stderr.txt || \
+  fail "a failed re-audit stopped the bump"
+grep -q 'Could not audit example again' report-stderr.txt || \
+  fail "a failed re-audit was not reported"
+
+# Without overrides there is nothing to check, so pnpm is not run.
+printf '%s\n' 'minimumReleaseAge: 0' > pnpm-workspace.yaml
+rm -f "$PNPM_ARGS_FILE"
+report_unapplied_audit_overrides example || fail "an example without overrides failed"
+[ ! -e "$PNPM_ARGS_FILE" ] || fail "an example without overrides was audited"
+cd "$fixture"
+
 echo "pnpm workflow checks passed"
