@@ -50,6 +50,7 @@ jobs:
         if: steps.check.outputs.should_update == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
+          AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md
         run: ./scripts/update-nutrient-in-examples.sh "$VERSION"
 
       - name: Check every CDN reference was bumped
@@ -136,6 +137,7 @@ jobs:
           CURRENT: ${{ steps.check.outputs.current }}
           BRANCH: ${{ steps.check.outputs.branch }}
           E2E_OUTCOME: ${{ steps.e2e.outcome }}
+          AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BASE: ${{ github.ref_name }}
         run: |
@@ -147,7 +149,8 @@ jobs:
             draft="--draft"
           fi
 
-          cat > /tmp/pr-body.md <<BODY
+          pr_body="$RUNNER_TEMP/pr-body.md"
+          cat > "$pr_body" <<BODY
           Automated bump of \`@nutrient-sdk/viewer\` from ${CURRENT} to ${VERSION}.
 
           ## Verification
@@ -164,12 +167,24 @@ jobs:
           [Workflow run](${RUN_URL})
           BODY
 
+          # Show skipped overrides and failed re-audits to the bump PR reviewer.
+          if [ -s "$AUDIT_OVERRIDE_REPORT" ]; then
+            {
+              printf '\n## Security audit follow-up\n\n'
+              printf '%s\n' \
+                "Before merging, address any skipped overrides by updating the dependency that brings in the vulnerable package or adjusting the override in \`pnpm-workspace.yaml\`. Then check that the lockfile no longer resolves a vulnerable version." \
+                "If an audit could not run, rerun it before merging."
+              printf '\n'
+              cat "$AUDIT_OVERRIDE_REPORT"
+            } >> "$pr_body"
+          fi
+
           # Nothing retries a draft. The scheduled job treats any pull request
           # for this branch as "handled" whatever its state, so without these
           # instructions the version is parked on whoever opens the draft next,
           # with no way to re-run the suite from the pull request itself.
           if [ "$E2E_OUTCOME" != "success" ]; then
-            cat >> /tmp/pr-body.md <<RECOVERY
+            cat >> "$pr_body" <<RECOVERY
 
           ## This draft needs a human
 
@@ -195,7 +210,7 @@ jobs:
 
           gh pr create \
             --title "Update examples with Nutrient SDK version $VERSION" \
-            --body-file /tmp/pr-body.md \
+            --body-file "$pr_body" \
             --base "$BASE" \
             --head "$BRANCH" \
             $draft
