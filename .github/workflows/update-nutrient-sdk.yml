@@ -149,7 +149,8 @@ jobs:
             draft="--draft"
           fi
 
-          cat > /tmp/pr-body.md <<BODY
+          pr_body="$RUNNER_TEMP/pr-body.md"
+          cat > "$pr_body" <<BODY
           Automated bump of \`@nutrient-sdk/viewer\` from ${CURRENT} to ${VERSION}.
 
           ## Verification
@@ -166,16 +167,16 @@ jobs:
           [Workflow run](${RUN_URL})
           BODY
 
-          # An audit override that pnpm skipped leaves the vulnerable version
-          # installed while the new line suggests it was fixed. The bump script
-          # lists those here; say so where the reviewer will see it.
+          # Show skipped overrides and failed re-audits to the bump PR reviewer.
           if [ -s "$AUDIT_OVERRIDE_REPORT" ]; then
             {
-              printf '\n## Security fixes that did not apply\n\n'
-              printf '%s\n' "pnpm skips these overrides, so the vulnerable versions are still installed. Raise the version range in each example's \`package.json\` on this branch before merging."
+              printf '\n## Security audit follow-up\n\n'
+              printf '%s\n' \
+                "Before merging, address any skipped overrides by updating the dependency that brings in the vulnerable package or adjusting the override in \`pnpm-workspace.yaml\`. Then check that the lockfile no longer resolves a vulnerable version." \
+                "If an audit could not run, rerun it before merging."
               printf '\n'
               cat "$AUDIT_OVERRIDE_REPORT"
-            } >> /tmp/pr-body.md
+            } >> "$pr_body"
           fi
 
           # Nothing retries a draft. The scheduled job treats any pull request
@@ -183,7 +184,7 @@ jobs:
           # instructions the version is parked on whoever opens the draft next,
           # with no way to re-run the suite from the pull request itself.
           if [ "$E2E_OUTCOME" != "success" ]; then
-            cat >> /tmp/pr-body.md <<RECOVERY
+            cat >> "$pr_body" <<RECOVERY
 
           ## This draft needs a human
 
@@ -209,7 +210,7 @@ jobs:
 
           gh pr create \
             --title "Update examples with Nutrient SDK version $VERSION" \
-            --body-file /tmp/pr-body.md \
+            --body-file "$pr_body" \
             --base "$BASE" \
             --head "$BRANCH" \
             $draft

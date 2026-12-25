@@ -9,11 +9,13 @@ fail() {
   exit 1
 }
 
-# Prints the body of the "Setup pnpm" step: everything after its name line up to
-# the next step, so a `version:` input is caught wherever it sits in the step and
-# a neighbouring step's `node-version:` never is.
-setup_pnpm_step() {
-  awk '/name: Setup pnpm/ { inside = 1; next } inside && /^ *- / { exit } inside { print }' "$1"
+# Print the named step without including settings from neighboring steps.
+workflow_step() {
+  awk -v name="$2" '
+    $0 == "      - name: " name { inside = 1; next }
+    inside && /^      - / { exit }
+    inside { print }
+  ' "$1"
 }
 
 # Corepack applies the root packageManager pin to every directory below it and,
@@ -28,9 +30,9 @@ actual_package_manager="$(node -p "require('${REPO_ROOT}/package.json').packageM
 
 for workflow in playwright.yml update-nutrient-sdk.yml; do
   workflow_path="${REPO_ROOT}/.github/workflows/${workflow}"
-  grep -q 'name: Setup pnpm' "$workflow_path" || \
-    fail "${workflow} does not set up pnpm"
-  if setup_pnpm_step "$workflow_path" | grep -Eq '^[[:space:]]*version:'; then
+  setup_step="$(workflow_step "$workflow_path" 'Setup pnpm')"
+  [ -n "$setup_step" ] || fail "${workflow} does not set up pnpm"
+  if grep -Eq '^[[:space:]]*version:' <<< "$setup_step"; then
     fail "${workflow} overrides the packageManager pnpm version"
   fi
 done
@@ -106,6 +108,12 @@ for lockfile in "${REPO_ROOT}"/examples/*/pnpm-lock.yaml; do
     fail "${workspace#"${REPO_ROOT}/"} does not disable the minimum release age for direct installs"
 done
 
+PNPM_FROM_REPO="$(command -v pnpm)"
+pnpm_version="$(cd "$REPO_ROOT" && "$PNPM_FROM_REPO" --version)"
+[[ "pnpm@${pnpm_version}" == "${EXPECTED_PACKAGE_MANAGER%%+*}" ]] || \
+  fail "the config fixture must use the pinned pnpm version"
+export PNPM_FROM_REPO REPO_ROOT
+
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 cd "$fixture"
@@ -145,6 +153,13 @@ cat > bin/pnpm <<'PNPM'
 #!/bin/bash
 printf '%s\n' "$*" > "${PNPM_ARGS_FILE}"
 
+if [ "$*" = 'config get overrides --json' ]; then
+  # Run from the repository so the pnpm shim uses the pin, but read the fixture.
+  workspace="$PWD"
+  cd "$REPO_ROOT" || exit 1
+  exec "$PNPM_FROM_REPO" --dir "$workspace" "$@"
+fi
+
 if [ "${PNPM_MODE:-fail}" = "fail-install" ]; then
   if [ "${1:-}" = "audit" ] && [ "${2:-}" = "--json" ]; then
     printf '%s\n' '{"metadata":{"vulnerabilities":{"total":0}}}'
@@ -154,6 +169,11 @@ if [ "${PNPM_MODE:-fail}" = "fail-install" ]; then
     echo "3 overrides were added to pnpm-workspace.yaml"
     exit 0
   fi
+fi
+
+if [ -n "${PNPM_AUDIT_OUTPUT_FILE:-}" ]; then
+  cat "$PNPM_AUDIT_OUTPUT_FILE"
+  exit 1
 fi
 
 if [ -n "${PNPM_SUCCESS_OUTPUT:-}" ]; then
@@ -233,21 +253,29 @@ fi
 grep -q 'report_unapplied_audit_overrides "examples/${directory}"' \
   "${REPO_ROOT}/scripts/update-nutrient-in-examples.sh" || \
   fail "update-nutrient-in-examples.sh does not check for audit overrides pnpm skipped"
-[[ "$(grep -c 'AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md' \
-  "${REPO_ROOT}/.github/workflows/update-nutrient-sdk.yml")" -eq 2 ]] || \
-  fail "the bump and pull request steps do not share the audit override report"
-grep -q 'cat "$AUDIT_OVERRIDE_REPORT"' "${REPO_ROOT}/.github/workflows/update-nutrient-sdk.yml" || \
-  fail "the pull request description does not include the audit override report"
+update_workflow="${REPO_ROOT}/.github/workflows/update-nutrient-sdk.yml"
+for step in 'Bump the SDK in every example' 'Open the pull request'; do
+  workflow_step "$update_workflow" "$step" | awk '
+    /^        env:$/ { env = 1; next }
+    /^        [^ ]/ { env = 0 }
+    env && $0 == "          AUDIT_OVERRIDE_REPORT: ${{ runner.temp }}/audit-override-report.md" { found = 1 }
+    END { exit !found }
+  ' || fail "$step does not receive the shared audit override report path"
+done
 
 override_case="${fixture}/override-case"
 mkdir -p "${override_case}"
 cd "$override_case"
-# Other sections nest `name: value` lines too, before and after overrides;
-# only overrides are checked.
-printf '%s\n' 'allowBuilds:' '  vite@>=8.3.0 <8.3.7: true' 'overrides:' \
+# pnpm accepts comments on the heading and override, including a colon-space.
+# Other sections can nest the same keys, but only overrides are checked.
+printf '%s\n' 'allowBuilds:' '  vite@>=8.3.0 <8.3.7: true' 'overrides: # security fixes' \
   "  '@sveltejs/kit@<=2.70.1': ^2.70.2" '  glob@<=14.0.5: ^14.0.6' \
-  '  vite@>=8.3.0 <8.3.7: ^8.3.7' '  vite: ^8.3.7' 'packageExtensions:' \
+  '  vite@>=8.3.0 <8.3.7: "^8.3.7" # Fixed version: 8.3.7' '  vite: ^8.3.7' 'packageExtensions:' \
   '  vite@>=8.3.0 <8.3.7: {}' > pnpm-workspace.yaml
+pnpm config get overrides --json >parsed-overrides.json || \
+  fail "pinned pnpm rejected the commented workspace"
+grep -Fq '"vite@>=8.3.0 <8.3.7": "^8.3.7"' parsed-overrides.json || \
+  fail "pinned pnpm did not read the commented override"
 
 audit_with() {
   printf '{"advisories":{"1":{"module_name":"%s","vulnerable_versions":"%s","severity":"critical","title":"Remote code execution","findings":[{"version":"8.3.5"}]}},"metadata":{}}' "$1" "$2"
@@ -260,10 +288,10 @@ PNPM_SUCCESS_OUTPUT="$(audit_with vite '>=8.3.0 <8.3.7')" \
   AUDIT_OVERRIDE_REPORT="$report_file" GITHUB_ACTIONS=true \
   report_unapplied_audit_overrides examples/svelte-kit >report-stdout.txt 2>report-stderr.txt || \
   fail "report_unapplied_audit_overrides failed instead of reporting"
+grep -q 'examples/svelte-kit: The audit override "vite@>=8.3.0 <8.3.7: ^8.3.7" does not take effect: vite 8.3.5 is still installed' report-stderr.txt || \
+  fail "a commented override pnpm skipped was not reported in the log"
 [[ "$(cat "$PNPM_ARGS_FILE")" == 'audit --json --ignore-registry-errors' ]] || \
   fail "the re-audit used unexpected arguments"
-grep -q 'examples/svelte-kit: The audit override "vite@>=8.3.0 <8.3.7: ^8.3.7" does not take effect: vite 8.3.5 is still installed' report-stderr.txt || \
-  fail "an override pnpm skipped was not reported in the log"
 [[ "$(wc -l < report-stderr.txt)" -eq 1 ]] || \
   fail "a non-override entry or an override without a range was reported"
 grep -q '^::warning file=examples/svelte-kit/pnpm-workspace.yaml::' report-stdout.txt || \
@@ -275,7 +303,7 @@ grep -q '^- `examples/svelte-kit`: The audit override' "$report_file" || \
 : > "$report_file"
 PNPM_SUCCESS_OUTPUT="$(audit_with @sveltejs/kit '<=2.70.1')" \
   AUDIT_OVERRIDE_REPORT="$report_file" \
-  report_unapplied_audit_overrides example 2>/dev/null
+  report_unapplied_audit_overrides example >scoped-stdout.txt 2>/dev/null
 grep -q '@sveltejs/kit 8.3.5 is still installed' "$report_file" || \
   fail "a skipped override for a scoped package was not reported"
 
@@ -290,18 +318,118 @@ for advisory in "minimatch|<=11.0.7" "vite|>=7.0.0 <7.3.8"; do
     fail "an override that took effect was reported (${advisory})"
 done
 
-# An audit that cannot run is reported and does not stop the bump.
-PNPM_SUCCESS_OUTPUT='not json' \
-  report_unapplied_audit_overrides example 2>report-stderr.txt || \
-  fail "a failed re-audit stopped the bump"
-grep -q 'Could not audit example again' report-stderr.txt || \
-  fail "a failed re-audit was not reported"
+# Large JSON must reach Node even when pnpm exits 1 because it found an advisory.
+# Linux limits any single argument or environment value to about 128 KiB.
+audit_with vite '>=8.3.0 <8.3.7' > large-audit.json
+node -e 'process.stdout.write(" ".repeat(192 * 1024))' >> large-audit.json
+PNPM_AUDIT_OUTPUT_FILE="$PWD/large-audit.json" GITHUB_ACTIONS='' \
+  report_unapplied_audit_overrides example 2>large-audit-stderr.txt || \
+  fail "a large re-audit stopped the bump"
+grep -q 'does not take effect: vite 8.3.5 is still installed' large-audit-stderr.txt || \
+  fail "a large re-audit lost the advisory"
 
-# Without overrides there is nothing to check, so pnpm is not run.
-printf '%s\n' 'minimumReleaseAge: 0' > pnpm-workspace.yaml
-rm -f "$PNPM_ARGS_FILE"
-report_unapplied_audit_overrides example || fail "an example without overrides failed"
-[ ! -e "$PNPM_ARGS_FILE" ] || fail "an example without overrides was audited"
+# An audit that cannot run uses all three outputs and does not stop the bump.
+: > "$report_file"
+PNPM_SUCCESS_OUTPUT='not json' AUDIT_OVERRIDE_REPORT="$report_file" GITHUB_ACTIONS=true \
+  report_unapplied_audit_overrides example >failed-audit-stdout.txt 2>failed-audit-stderr.txt || \
+  fail "a failed re-audit stopped the bump"
+grep -q '^::warning file=example/pnpm-workspace.yaml::The audit overrides could not be checked' failed-audit-stdout.txt || \
+  fail "a failed re-audit did not raise a CI warning"
+grep -q "^- \`example\`: The audit overrides could not be checked" "$report_file" || \
+  fail "a failed re-audit was not added to the pull request report"
+grep -q '^example: The audit overrides could not be checked' failed-audit-stderr.txt || \
+  fail "a failed re-audit was not reported in the log"
+
+# If pnpm cannot read the config, report it through the same outputs without
+# attempting an audit or stopping the bump.
+printf '%s\n' 'overrides: [' > pnpm-workspace.yaml
+: > "$report_file"
+AUDIT_OVERRIDE_REPORT="$report_file" GITHUB_ACTIONS=true \
+  report_unapplied_audit_overrides example >failed-config-stdout.txt 2>failed-config-stderr.txt || \
+  fail "a failed config lookup stopped the bump"
+[[ "$(cat "$PNPM_ARGS_FILE")" == 'config get overrides --json' ]] || \
+  fail "an example with unreadable overrides was audited"
+config_failure='The audit overrides could not be checked because pnpm could not read the override configuration.'
+grep -Fxq "example: $config_failure" failed-config-stderr.txt || \
+  fail "a failed config lookup was not reported in the log"
+grep -Fxq "::warning file=example/pnpm-workspace.yaml::$config_failure" failed-config-stdout.txt || \
+  fail "a failed config lookup did not raise a CI warning"
+grep -Fxq -- "- \`example\`: $config_failure" "$report_file" || \
+  fail "a failed config lookup was not added to the pull request report"
+
+# Without overrides there is nothing to audit or report.
+for config in 'minimumReleaseAge: 0' 'overrides: {}'; do
+  printf '%s\n' "$config" > pnpm-workspace.yaml
+  rm -f "$PNPM_ARGS_FILE"
+  : > "$report_file"
+  AUDIT_OVERRIDE_REPORT="$report_file" GITHUB_ACTIONS=true \
+    report_unapplied_audit_overrides example >no-overrides-stdout.txt 2>no-overrides-stderr.txt || \
+    fail "an example without overrides failed ($config)"
+  [[ "$(cat "$PNPM_ARGS_FILE")" == 'config get overrides --json' ]] || \
+    fail "an example without overrides was audited ($config)"
+  [ ! -s no-overrides-stdout.txt ] && [ ! -s no-overrides-stderr.txt ] && [ ! -s "$report_file" ] || \
+    fail "an example without overrides produced a warning ($config)"
+done
 cd "$fixture"
+
+# Run the actual workflow body through gh's --body-file interface, without
+# contacting GitHub. The local runner temp directory also checks path quoting.
+workflow_step "$update_workflow" 'Open the pull request' | awk '
+  inside && NF && !/^          / { exit }
+  inside { print substr($0, 11) }
+  /^        run: \|$/ { inside = 1 }
+' > open-pr.sh
+cat > bin/gh <<'GH'
+#!/bin/bash
+set -eu
+[ "$1" = pr ] && [ "$2" = create ] || exit 1
+printf '%s\n' "$@" > "$RUNNER_TEMP/gh-args.txt"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --body-file ]; then
+    [[ "$2" == "$RUNNER_TEMP/"* && -s "$2" ]] || exit 1
+    cp "$2" "$RUNNER_TEMP/submitted-pr-body.md"
+    exit
+  fi
+  shift
+done
+exit 1
+GH
+chmod +x bin/gh
+runner_temp="$fixture/runner temp"
+mkdir "$runner_temp"
+report_file="$runner_temp/audit-override-report.md"
+submitted_body="$runner_temp/submitted-pr-body.md"
+
+run_open_pr_step() {
+  rm -f "$submitted_body" "$runner_temp/gh-args.txt"
+  RUNNER_TEMP="$runner_temp" AUDIT_OVERRIDE_REPORT="$report_file" \
+    VERSION=1.28.0 CURRENT=1.27.0 BRANCH=fixture-bump BASE=main \
+    RUN_URL=https://example.invalid/run E2E_OUTCOME="$1" \
+    bash -e open-pr.sh >open-pr-stdout.txt || fail "Open the pull request step failed"
+  [ -s "$submitted_body" ] || fail "gh pr create did not receive a pull request body"
+}
+
+skipped_override='- `examples/svelte-kit`: The audit override does not take effect.'
+unchecked_audit='- `examples/vue-composition-api`: The audit overrides could not be checked because the re-audit failed.'
+printf '%s\n' "$skipped_override" "$unchecked_audit" > "$report_file"
+run_open_pr_step success
+grep -Fxq '## Security audit follow-up' "$submitted_body" || \
+  fail "the submitted pull request body omitted the security audit follow-up"
+for entry in "$skipped_override" "$unchecked_audit"; do
+  grep -Fxq -- "$entry" "$submitted_body" || \
+    fail "the submitted pull request body omitted the report entry: $entry"
+done
+if grep -Fxq -- '--draft' "$runner_temp/gh-args.txt"; then
+  fail "passing e2e tests created a draft pull request"
+fi
+
+: > "$report_file"
+run_open_pr_step failure
+if grep -Fq 'Security audit follow-up' "$submitted_body"; then
+  fail "an empty report added a security audit follow-up to the pull request body"
+fi
+grep -Fxq -- '--draft' "$runner_temp/gh-args.txt" && \
+  grep -Fxq '## This draft needs a human' "$submitted_body" || \
+  fail "failing e2e tests did not create a draft with recovery instructions"
 
 echo "pnpm workflow checks passed"
