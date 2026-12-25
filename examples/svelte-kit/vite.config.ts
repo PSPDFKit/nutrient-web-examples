@@ -1,4 +1,6 @@
+import adapter from "@sveltejs/adapter-auto";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import copy from "rollup-plugin-copy";
 import { defineConfig } from "vite";
 
@@ -13,6 +15,9 @@ export default defineConfig({
       ],
       hook: "buildStart",
     }),
-    sveltekit(),
+    sveltekit({
+      adapter: adapter(),
+      preprocess: vitePreprocess(),
+    }),
   ],
 });
