@@ -63,3 +63,4 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 30
+# Dependency and Playwright browser caches are enabled above.
