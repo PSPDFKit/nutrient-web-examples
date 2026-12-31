@@ -21,19 +21,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-          # Cache the pnpm store, keyed on pnpm-lock.yaml.
-          cache: pnpm
       - name: Check pnpm workflows
         run: ./tests/pnpm-workflows.test.sh
-      # Most examples install with npm, so keep their download cache too.
-      # Keyed on every example package-lock.json; a partial match still helps.
-      - name: Cache npm downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('examples/**/package-lock.json') }}
-          restore-keys: |
-            npm-${{ runner.os }}-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile && pnpm run install-dependencies
       - name: Run security tests
@@ -63,4 +52,3 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 30
-# Dependency and Playwright browser caches are enabled above.
