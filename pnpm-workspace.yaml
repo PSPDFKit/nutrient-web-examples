@@ -23,7 +23,7 @@ overrides:
   "picomatch": "^2.3.2"
   "path-to-regexp": "^0.1.13"
   "ws": "^8.23.0"
-  "websocket-driver": "^0.7.5"
+  "websocket-driver": "^0.8.3"
   "uuid": "^11.1.1"
   body-parser@<1.20.6: ^1.20.6
   compression@<1.8.2: ^1.8.2

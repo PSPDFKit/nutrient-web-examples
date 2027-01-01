@@ -64,6 +64,7 @@
     "follow-redirects": "1.16.1",
     "http-proxy": {
       "follow-redirects": "^1.16.2"
-    }
+    },
+    "websocket-driver": "^0.8.3"
   }
 }
